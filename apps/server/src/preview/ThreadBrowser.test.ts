@@ -60,3 +60,53 @@ it.effect.each([
     expect(sessions[0]?.navStatus).toMatchObject({ _tag: "Loading", url });
   }).pipe(Effect.provide(layerFor(mode))),
 );
+
+it.effect(
+  "target='app' opens in desktop app regardless of browserLinkTarget and reuse reveals existing tab",
+  () =>
+    Effect.gen(function* () {
+      const threadBrowser = yield* ThreadBrowser.ThreadBrowser;
+      const previews = yield* PreviewManager.PreviewManager;
+      const threadId = ThreadId.make("thread-leaf");
+      const url = "http://127.0.0.1:41234/?t=secret";
+
+      expect(yield* threadBrowser.open({ threadId, url, target: "app", reuse: true })).toBe("app");
+      const afterFirst = yield* previews.list({ threadId });
+      expect(afterFirst.sessions).toHaveLength(1);
+      const first = afterFirst.sessions[0]!;
+      expect(first.revealRequest?.force).toBe(true);
+
+      // Re-opening the same page (even with a different fragment) reuses and re-reveals the tab.
+      expect(
+        yield* threadBrowser.open({
+          threadId,
+          url: `${url}#section-2`,
+          target: "app",
+          reuse: true,
+        }),
+      ).toBe("app");
+      const afterSecond = yield* previews.list({ threadId });
+      expect(afterSecond.sessions).toHaveLength(1);
+      expect(afterSecond.sessions[0]?.tabId).toBe(first.tabId);
+      expect(afterSecond.sessions[0]?.revealRequest?.id).not.toBe(first.revealRequest?.id);
+
+      // A failed tab is not reused; opening again replaces it with a fresh loading tab.
+      yield* previews.reportStatus({
+        threadId,
+        tabId: first.tabId,
+        serverControlled: true,
+        navStatus: {
+          _tag: "LoadFailed",
+          url,
+          title: "",
+          code: -102,
+          description: "ERR_CONNECTION_REFUSED",
+        },
+        canGoBack: false,
+        canGoForward: false,
+      });
+      expect(yield* threadBrowser.open({ threadId, url, target: "app", reuse: true })).toBe("app");
+      const afterFailed = yield* previews.list({ threadId });
+      expect(afterFailed.sessions).toHaveLength(2);
+    }).pipe(Effect.provide(layerFor("desktop"))),
+);

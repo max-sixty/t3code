@@ -728,6 +728,7 @@ private constructor(
     "folder" -> "ic_t3_folder"
     "person.2" -> "ic_t3_users"
     "globe" -> "ic_t3_globe"
+    "leaf" -> "ic_t3_leaf"
     "xmark" -> "ic_t3_close"
     "sidebar.right" -> "ic_t3_sidebar_right"
     "sidebar.left" -> "ic_t3_sidebar_left"

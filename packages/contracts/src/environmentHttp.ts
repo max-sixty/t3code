@@ -841,6 +841,8 @@ export const EnvironmentPreviewOpenUrl = TrimmedNonEmptyString.check(
 export const EnvironmentPreviewOpenRequest = Schema.Struct({
   threadId: ThreadId,
   url: EnvironmentPreviewOpenUrl,
+  target: Schema.optionalKey(BrowserLinkTarget),
+  reuse: Schema.optionalKey(Schema.Boolean),
 });
 export type EnvironmentPreviewOpenRequest = typeof EnvironmentPreviewOpenRequest.Type;
 
