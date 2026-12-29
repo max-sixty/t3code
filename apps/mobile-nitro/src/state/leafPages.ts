@@ -23,6 +23,14 @@ export const environmentLeafPagesAtom = createEnvironmentLeafPagesAtom({
   label: "nitro-environment-leaf-pages",
 });
 
+/** True while this environment's server has a discovered `leaf` binary. */
+export function useEnvironmentLeafAvailable(environmentId: EnvironmentId): boolean {
+  return useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.leafAvailable === true,
+  );
+}
+
 /** Live held Leaf pages for one thread, or null when none are running. */
 export function useThreadLeafSummary(
   environmentId: EnvironmentId,

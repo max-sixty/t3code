@@ -16,8 +16,10 @@ import {
 } from "../../previewStateStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { environmentLeafPagesAtom } from "../../state/leafPages";
+import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { SidebarThreadLeafBadge } from "../sidebar/SidebarThreadLeafBadge";
+import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadLeafIndicator } from "./ThreadLeafPagesIndicator";
 import { ThreadLeafPagesPanel } from "./ThreadLeafPagesPanel";
 
@@ -65,7 +67,10 @@ const existingTabFor = (url: string, tabId = "tab-leaf-1"): PreviewSessionSnapsh
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-function makeFixture(pages: ReadonlyArray<ThreadLeafPage>) {
+function makeFixture(
+  pages: ReadonlyArray<ThreadLeafPage>,
+  options: { readonly leafAvailable?: boolean } = {},
+) {
   const byEnv = new Map<EnvironmentId, ReadonlyMap<ThreadId, ThreadLeafSummary>>(
     pages.length === 0 ? [] : [[ENV_ID, new Map([[THREAD_ID, summaryOf(...pages)]])]],
   );
@@ -73,6 +78,19 @@ function makeFixture(pages: ReadonlyArray<ThreadLeafPage>) {
     initialValues: [
       [environmentLeafPagesAtom, byEnv],
       [environmentSession.sessionStateAtom(ENV_ID), AsyncResult.success(AUTHORIZED_SESSION)],
+      ...(options.leafAvailable === undefined
+        ? []
+        : [
+            [
+              serverEnvironment.configValueAtom(ENV_ID),
+              {
+                environment: {
+                  platform: { os: "darwin", arch: "arm64" },
+                  capabilities: { leafAvailable: options.leafAvailable },
+                },
+              } as never,
+            ] as const,
+          ]),
     ],
   });
   const previousRightPanelState = useRightPanelStore.getState();
@@ -200,5 +218,48 @@ describe("Thread Leaf UI", () => {
         "preview",
       );
     });
+  });
+
+  it("shows Open in Leaf on ProposedPlanCard only when leafAvailable is true and invokes handler", async () => {
+    const onOpenInLeaf = vi.fn(async () => undefined);
+    {
+      using unavailable = makeFixture([], { leafAvailable: false });
+      await using _screen = await render(
+        <RegistryContext.Provider value={unavailable.registry}>
+          <ProposedPlanCard
+            planMarkdown={"# Rollout Plan\n\nStep 1"}
+            environmentId={ENV_ID}
+            threadRef={THREAD_REF}
+            cwd="/repo"
+            workspaceRoot="/repo"
+            onOpenInLeaf={onOpenInLeaf}
+          />
+        </RegistryContext.Provider>,
+      );
+      await expect.element(page.getByText("Rollout Plan")).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Open in Leaf" }))
+        .not.toBeInTheDocument();
+    }
+
+    {
+      using available = makeFixture([], { leafAvailable: true });
+      await using _screen = await render(
+        <RegistryContext.Provider value={available.registry}>
+          <ProposedPlanCard
+            planMarkdown={"# Rollout Plan\n\nStep 1"}
+            environmentId={ENV_ID}
+            threadRef={THREAD_REF}
+            cwd="/repo"
+            workspaceRoot="/repo"
+            onOpenInLeaf={onOpenInLeaf}
+          />
+        </RegistryContext.Provider>,
+      );
+      const button = page.getByRole("button", { name: "Open in Leaf" });
+      await expect.element(button).toBeVisible();
+      await button.click();
+      await vi.waitFor(() => expect(onOpenInLeaf).toHaveBeenCalledTimes(1));
+    }
   });
 });

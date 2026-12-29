@@ -80,6 +80,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
 import {
+  ExtraCliBinDirectories,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -3809,6 +3810,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 if (merged !== undefined) {
                   terminalEnv[pathKey] = merged;
                 }
+              }
+            }
+            const extraCliBinDirs = yield* yield* ExtraCliBinDirectories;
+            if (extraCliBinDirs.length > 0) {
+              const delimiter = platform === "win32" ? ";" : ":";
+              const pathKey =
+                platform === "win32"
+                  ? (Object.keys(terminalEnv).find(
+                      (candidate) => candidate.toLowerCase() === "path",
+                    ) ?? "PATH")
+                  : "PATH";
+              const merged = mergePathEntries(
+                terminalEnv[pathKey],
+                extraCliBinDirs.join(delimiter),
+                platform,
+              );
+              if (merged !== undefined) {
+                terminalEnv[pathKey] = merged;
               }
             }
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);

@@ -116,6 +116,11 @@ import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import {
+  buildPromoteMessageToLeafPrompt,
+  buildPromotePlanToLeafPrompt,
+} from "@t3tools/client-runtime/state/leaf-pages";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
@@ -132,6 +137,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  sendMessage,
   threadEnvironment,
   threadSendsInFlightAtom,
   threadStateAtom,
@@ -2234,6 +2240,26 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
       openAgents,
+      ...(canQuoteBase
+        ? {
+            onOpenPlanInLeaf: async (title: string | null) => {
+              await sendMessage({
+                environmentId,
+                threadId,
+                text: buildPromotePlanToLeafPrompt(title),
+                interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+              });
+            },
+            onOpenMessageInLeaf: async (text: string) => {
+              await sendMessage({
+                environmentId,
+                threadId,
+                text: buildPromoteMessageToLeafPrompt(text),
+                interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+              });
+            },
+          }
+        : {}),
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {

@@ -19,6 +19,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as LeafInstallation from "../preview/LeafInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
@@ -366,6 +367,56 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const disabled = yield* serverEnvironment.getDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
+  it.effect("advertises leafAvailable when LeafInstallation discovers a binary", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-leaf-test-",
+      });
+      const available = yield* Effect.gen(function* () {
+        const environment = yield* ServerEnvironment.ServerEnvironment;
+        return yield* environment.getDescriptor;
+      }).pipe(
+        Effect.provide(
+          layerServerEnvironment(baseDir).pipe(
+            Layer.provide(
+              Layer.succeed(
+                LeafInstallation.LeafInstallation,
+                LeafInstallation.LeafInstallation.of({
+                  resolve: Effect.succeed({
+                    binPath: "/opt/leaf/bin/leaf",
+                    binDir: "/opt/leaf/bin",
+                    skillPath: "/opt/leaf/skills/leaf/SKILL.md",
+                  }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(available.capabilities.leafAvailable).toBe(true);
+
+      const absent = yield* Effect.gen(function* () {
+        const environment = yield* ServerEnvironment.ServerEnvironment;
+        return yield* environment.getDescriptor;
+      }).pipe(
+        Effect.provide(
+          layerServerEnvironment(baseDir).pipe(
+            Layer.provide(
+              Layer.succeed(
+                LeafInstallation.LeafInstallation,
+                LeafInstallation.LeafInstallation.of({
+                  resolve: Effect.succeed(null),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(absent.capabilities.leafAvailable).toBeUndefined();
     }),
   );
 });

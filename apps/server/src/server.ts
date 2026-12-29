@@ -94,6 +94,7 @@ import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { ExtraCliBinDirectories } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
@@ -139,6 +140,7 @@ import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
+import * as LeafInstallation from "./preview/LeafInstallation.ts";
 import * as LeafPageDiscovery from "./preview/LeafPageDiscovery.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -476,6 +478,13 @@ const layerHttpServer = Layer.unwrap(
   Layer.provide(ManagedPolicy.layer),
   // NodeHttpServer.layer also outputs NodeServices, whose spawner would shadow the wrapped one.
   (layer) => ProcessLauncher.layerServer.pipe(Layer.provideMerge(layer)),
+);
+
+const layerExtraCliBinDirectories = Layer.effect(
+  ExtraCliBinDirectories,
+  Effect.map(LeafInstallation.LeafInstallation, (leaf) =>
+    leaf.resolve.pipe(Effect.map((info) => (info === null ? [] : [info.binDir]))),
+  ),
 );
 
 const layerPlatformServices = DocumentText.layer.pipe(
@@ -1557,6 +1566,8 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
       Layer.provideMerge(AgentScopeLive.layer),
+      Layer.provideMerge(layerExtraCliBinDirectories),
+      Layer.provideMerge(LeafInstallation.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
     );

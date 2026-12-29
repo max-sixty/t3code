@@ -555,6 +555,7 @@ interface ThreadWorkLogProps {
   readonly renderImage: ViewedImageRenderer;
   readonly renderReasoning: RenderReasoning;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onOpenPlanInLeaf?: ((title: string | null) => Promise<void>) | undefined;
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
@@ -603,6 +604,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
+        onOpenInLeaf={props.onOpenPlanInLeaf}
         renderMarkdown={(text) =>
           props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
         }

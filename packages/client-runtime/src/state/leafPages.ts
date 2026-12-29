@@ -5,6 +5,7 @@ import {
   type ThreadLeafPage,
   type ThreadLeafPageList,
 } from "@t3tools/contracts/preview";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { samePreviewPageUrl } from "@t3tools/shared/preview";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -109,6 +110,55 @@ export function leafPageChoiceMessage(page: ThreadLeafPage): string | Msg {
         },
       )})`
     : page.title;
+}
+
+const MIN_LEAF_PROMOTE_MESSAGE_CHARS = 300;
+const LEAF_EXCERPT_MAX_CHARS = 72;
+const FENCED_CODE_BLOCK_RE = /```[\s\S]*?(?:```|$)/gu;
+
+/** Returns true when an assistant reply is substantial enough to benefit from a Leaf page. */
+export function shouldOfferPromoteMessageToLeaf(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length >= MIN_LEAF_PROMOTE_MESSAGE_CHARS) return true;
+  // Strip fenced code blocks so shell/Python `# comment` lines do not look like headings.
+  const withoutCodeFences = trimmed.replace(FENCED_CODE_BLOCK_RE, "");
+  return /^#{1,3}\s/m.test(withoutCodeFences) || /^\|.+\|\s*$/m.test(withoutCodeFences);
+}
+
+/** User prompt sent when clicking "Open in Leaf" on a proposed plan card. */
+export function buildPromotePlanToLeafPrompt(title?: string | null): string {
+  const cleanTitle = title?.replace(/\s+/gu, " ").replace(/"/gu, "'").trim();
+  return cleanTitle
+    ? // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt
+      `Open the proposed plan "${cleanTitle}" as an interactive Leaf page so I can review, comment, and decide on it.`
+    : // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt
+      "Open this proposed plan as an interactive Leaf page so I can review, comment, and decide on it.";
+}
+
+/** User prompt sent when clicking "Open in Leaf" on an assistant response. */
+export function buildPromoteMessageToLeafPrompt(messageText?: string | null): string {
+  const firstLine = (messageText ?? "")
+    .replace(FENCED_CODE_BLOCK_RE, "")
+    .split(/\r?\n/u)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:#{1,6}|>+|\d+\.|[-*+])\s+/u, "")
+        .replace(/[`*_~]/gu, "")
+        .replace(/"/gu, "'")
+        .replace(/\s+/gu, " ")
+        .trim(),
+    )
+    .find((line) => line.length > 0 && !/^[|\s:-]+$/u.test(line));
+  if (!firstLine) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt
+    return "Open your previous response as an interactive Leaf page so I can review, comment, and iterate on it.";
+  }
+  const excerpt =
+    [...firstLine].length > LEAF_EXCERPT_MAX_CHARS
+      ? `${graphemePrefix(firstLine, LEAF_EXCERPT_MAX_CHARS - 1).trimEnd()}…`
+      : firstLine;
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt
+  return `Open your response starting with "${excerpt}" as an interactive Leaf page so I can review, comment, and iterate on it.`;
 }
 
 const EMPTY_THREAD_LEAF_MAP: ReadonlyMap<ThreadId, ThreadLeafSummary> = new Map();

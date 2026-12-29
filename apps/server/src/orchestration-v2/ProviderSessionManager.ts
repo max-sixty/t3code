@@ -62,6 +62,7 @@ import {
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as LeafInstallation from "../preview/LeafInstallation.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
@@ -616,6 +617,12 @@ export const layerWithOptions = (
       const internetAddress = yield* HostProcess.InternetAddress;
       const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
+      const leafInstallation = yield* Effect.serviceOption(LeafInstallation.LeafInstallation);
+      const resolveLeafInstructionContext = Option.isSome(leafInstallation)
+        ? leafInstallation.value.resolve.pipe(
+            Effect.map((info) => (info === null ? undefined : { skillPath: info.skillPath })),
+          )
+        : Effect.undefined;
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
           ? Effect.succeed(false)
@@ -956,6 +963,7 @@ export const layerWithOptions = (
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
               Effect.orElseSucceed(() => false),
             );
+            const leaf = yield* resolveLeafInstructionContext;
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -988,8 +996,10 @@ export const layerWithOptions = (
                 // secret store, so an interruption before the caller gets the credential
                 // releases the reservation, as during resolution.
                 yield* Effect.gen(function* () {
+                  const { leaf: _previousLeaf, ...existingWithoutLeaf } = existing;
                   yield* mcpSessions.set({
-                    ...existing,
+                    ...existingWithoutLeaf,
+                    ...(leaf === undefined ? {} : { leaf }),
                     mcpProject,
                     ...gatewayHooks(threadId, routedFingerprint),
                     tools: yield* routeThroughGateway(existing, tools),
@@ -1024,6 +1034,7 @@ export const layerWithOptions = (
             });
             yield* mcpSessions.set({
               ...credential.config,
+              ...(leaf === undefined ? {} : { leaf }),
               subagent,
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),

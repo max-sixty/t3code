@@ -12114,6 +12114,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
+            ...(mcpSession?.leaf === undefined ? {} : { leaf: mcpSession.leaf }),
           } satisfies T3AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined

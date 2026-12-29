@@ -208,6 +208,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   serverBrowser: Schema.optionalKey(Schema.Boolean),
   /** Streams live Leaf pages held by threads via `subscribeLeafPages`. Older servers omit it. */
   leafPages: Schema.optionalKey(Schema.Boolean),
+  /** True while this host has a discovered `leaf` binary (zero-setup Leaf PATH and instructions active). */
+  leafAvailable: Schema.optionalKey(Schema.Boolean),
   /** Server links to other environments (`PeerLink`) and its agents can work
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
