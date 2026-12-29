@@ -385,6 +385,46 @@ export const DiscoveredLocalServerList = Schema.Struct({
 });
 export type DiscoveredLocalServerList = typeof DiscoveredLocalServerList.Type;
 
+export const ThreadLeafPage = Schema.Struct({
+  pageKey: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  threadId: ThreadId,
+  title: Title,
+  url: Url,
+  questionCount: NonNegativeInt,
+  unreadCount: NonNegativeInt,
+  firstQuestionTitle: Schema.NullOr(Title),
+});
+export type ThreadLeafPage = typeof ThreadLeafPage.Type;
+
+export function leafPagesEqual(
+  left: ReadonlyArray<ThreadLeafPage>,
+  right: ReadonlyArray<ThreadLeafPage>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (!a || !b) return false;
+    if (
+      a.pageKey !== b.pageKey ||
+      a.threadId !== b.threadId ||
+      a.title !== b.title ||
+      a.url !== b.url ||
+      a.questionCount !== b.questionCount ||
+      a.unreadCount !== b.unreadCount ||
+      a.firstQuestionTitle !== b.firstQuestionTitle
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const ThreadLeafPageList = Schema.Struct({
+  pages: Schema.Array(ThreadLeafPage),
+});
+export type ThreadLeafPageList = typeof ThreadLeafPageList.Type;
+
 export class PreviewSessionLookupError extends Schema.TaggedError<PreviewSessionLookupError>()(
   "PreviewSessionLookupError",
   {

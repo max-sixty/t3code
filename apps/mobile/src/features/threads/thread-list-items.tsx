@@ -175,6 +175,8 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon";
+import { ThreadLeafBadge, useThreadLeafRowInfo } from "./ThreadLeafBadge";
+import { useThreadLeafSummary } from "../../state/leafPages";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
@@ -1667,6 +1669,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
+  const liveLeafSummary = useThreadLeafSummary(thread.environmentId, thread.id, !props.preview);
+  const leafRow = useThreadLeafRowInfo(
+    thread.environmentId,
+    thread.id,
+    props.preview ? null : liveLeafSummary,
+  );
+  const leafSummary = leafRow?.summary ?? null;
+  const leafBadgeLabel = leafRow?.label ?? null;
   const firstIssue = thread.issues?.[0];
   const issueCount = thread.issues?.length ?? 0;
   const issueBadgeLabel =
@@ -1695,10 +1705,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const rowAccessibilityLabel = [baseAccessibilityLabel, hostPressure?.title, leafBadgeLabel]
+    .filter(Boolean)
+    .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1726,8 +1735,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...(leafBadgeLabel ? [{ name: "openLeafPages", label: leafBadgeLabel }] : []),
     ],
-    [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
+    [
+      gt,
+      hostPressure,
+      issueBadgeLabel,
+      leafBadgeLabel,
+      pendingSync,
+      prBadgeLabel,
+      props.preview,
+      showsWoke,
+    ],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
@@ -2437,7 +2456,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages || pinnedRow || hostPressure || leafSummary,
+  );
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2549,6 +2570,28 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 }
               />
             ) : null}
+            {leafSummary ? (
+              <ThreadLeafBadge
+                environmentId={thread.environmentId}
+                threadId={thread.id}
+                summary={leafSummary}
+                disabled={selectionMode}
+                tintColorClassName={
+                  selected
+                    ? selectedThreadRowColors.iconTintClassName
+                    : leafSummary.questionCount > 0
+                      ? "accent-warning-foreground"
+                      : "accent-adaptive-emerald-600-400"
+                }
+                textColorClassName={
+                  selected
+                    ? selectedThreadRowColors.foregroundClassName
+                    : leafSummary.questionCount > 0
+                      ? "text-warning-foreground"
+                      : "text-adaptive-emerald-600-400"
+                }
+              />
+            ) : null}
           </>
         ) : undefined
       }
@@ -2612,12 +2655,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...(leafBadgeLabel ? [{ name: "openLeafPages", label: leafBadgeLabel }] : []),
     ],
     [
       gt,
       hostPressure,
       inFolder,
       issueBadgeLabel,
+      leafBadgeLabel,
       pendingSync,
       props.preview,
       showsSlimIssues,
@@ -2669,6 +2714,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
       if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
         showThreadHostPressureNote(hostPressure);
+      }
+      if (event.nativeEvent.actionName === "openLeafPages" && leafRow) {
+        leafRow.open();
       }
       swipe?.onAccessibilityAction(event);
     },
@@ -2821,6 +2869,28 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               note={hostPressure}
               tintColorClassName={
                 selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
+              }
+            />
+          ) : null}
+          {leafSummary ? (
+            <ThreadLeafBadge
+              environmentId={thread.environmentId}
+              threadId={thread.id}
+              summary={leafSummary}
+              disabled={selectionMode}
+              tintColorClassName={
+                selected
+                  ? selectedThreadRowColors.iconTintClassName
+                  : leafSummary.questionCount > 0
+                    ? "accent-warning-foreground"
+                    : "accent-adaptive-emerald-600-400"
+              }
+              textColorClassName={
+                selected
+                  ? selectedThreadRowColors.foregroundClassName
+                  : leafSummary.questionCount > 0
+                    ? "text-warning-foreground"
+                    : "text-adaptive-emerald-600-400"
               }
             />
           ) : null}

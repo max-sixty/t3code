@@ -279,3 +279,23 @@ export function normalizePreviewUrl(rawUrl: string): string {
   }
   return parsed.href;
 }
+
+/**
+ * Canonical identity key for comparing whether two preview URLs point at the same page
+ * (ignoring fragment and treating loopback host aliases on the same port as equivalent).
+ */
+function canonicalPreviewPageKey(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(normalizePreviewUrl(rawUrl));
+    const host = isLoopbackHost(parsed.hostname) ? "loopback" : parsed.hostname.toLowerCase();
+    const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+    return `${parsed.protocol}//${host}:${port}${parsed.pathname}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+export function samePreviewPageUrl(leftUrl: string, rightUrl: string): boolean {
+  const left = canonicalPreviewPageKey(leftUrl);
+  return left !== null && left === canonicalPreviewPageKey(rightUrl);
+}

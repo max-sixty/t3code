@@ -177,6 +177,8 @@ import {
   type LayoutVariant,
 } from "../../lib/layout";
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
+import { useThreadLeafSummary } from "../../state/leafPages";
+import { useOpenThreadLeafPages } from "./ThreadLeafBadge";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
@@ -624,6 +626,16 @@ function ThreadDetailBody(
     threadId: props.selectedThread.id,
     enabled: serverBrowserEnabled,
   });
+  const leafSummary = useThreadLeafSummary(
+    props.environmentId,
+    props.selectedThread.id,
+    !props.draftMode,
+  );
+  const openLeafPages = useOpenThreadLeafPages(
+    props.environmentId,
+    props.selectedThread.id,
+    leafSummary,
+  );
   const openBrowserPreview = (tabId?: string) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadBrowserPreview", {
@@ -1117,7 +1129,8 @@ function ThreadDetailBody(
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
-    browserTabCount > 0;
+    browserTabCount > 0 ||
+    leafSummary !== null;
   const selectedThreadFeed = props.selectedThreadFeed;
   const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   // A palette message result opens the thread at that message: earlier
@@ -2054,6 +2067,15 @@ function ThreadDetailBody(
                     browserPreview={
                       browserTabCount > 0
                         ? { count: browserTabCount, onPress: () => openBrowserPreview() }
+                        : null
+                    }
+                    leafPreview={
+                      leafSummary !== null
+                        ? {
+                            pageCount: leafSummary.pageCount,
+                            questionCount: leafSummary.questionCount,
+                            onPress: openLeafPages,
+                          }
                         : null
                     }
                     showScrollToEnd={showScrollToEndButton}

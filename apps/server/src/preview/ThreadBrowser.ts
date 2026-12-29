@@ -1,10 +1,11 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewError } from "@t3tools/contracts/preview";
+import type { PreviewError, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { type BrowserLinkTarget, DEFAULT_BROWSER_LINK_TARGET } from "@t3tools/contracts/settings";
 import {
   CLIENT_SETTINGS_FILE_NAME,
   decodeClientSettingsJson,
 } from "@t3tools/shared/clientSettingsFile";
+import { samePreviewPageUrl } from "@t3tools/shared/preview";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,18 +15,25 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import * as PreviewManager from "./Manager.ts";
 
+const reusableSessionUrl = (session: PreviewSessionSnapshot): string | null =>
+  session.navStatus._tag === "Idle" || session.navStatus._tag === "LoadFailed"
+    ? null
+    : session.navStatus.url;
+
 export class ThreadBrowser extends Context.Service<
   ThreadBrowser,
   {
     /**
-     * Opens `url` in a new, shown tab of the thread's browser, as the user opening it would, and
-     * returns `"app"`. A desktop app's server follows its "Open links in" setting instead, so it
-     * can return `"system"` with no tab, and the caller opens the page on the host. The thread
-     * need not be stored yet: drafts have terminals too.
+     * Opens `url` in a shown tab of the thread's browser and returns `"app"`. Without an explicit
+     * `target`, a desktop server follows its "Open links in" setting and may return `"system"`
+     * with no tab. When `reuse` is true, an existing non-failed tab already on the same page is
+     * revealed instead of opening a duplicate.
      */
     readonly open: (input: {
       readonly threadId: ThreadId;
       readonly url: string;
+      readonly target?: BrowserLinkTarget | undefined;
+      readonly reuse?: boolean | undefined;
     }) => Effect.Effect<BrowserLinkTarget, PreviewError>;
   }
 >()("t3/preview/ThreadBrowser") {}
@@ -47,14 +55,31 @@ const make = Effect.gen(function* () {
       : Effect.succeed<BrowserLinkTarget>("app");
 
   const open: ThreadBrowser["Service"]["open"] = Effect.fn("ThreadBrowser.open")(function* (input) {
-    const target = yield* linkTarget;
+    const target = input.target ?? (yield* linkTarget);
     if (target === "system") return target;
+    if (input.reuse === true) {
+      const { sessions } = yield* previews.list({ threadId: input.threadId });
+      const existing = sessions.findLast((session) => {
+        if (session.automationOwner !== undefined) return false;
+        const url = reusableSessionUrl(session);
+        return url !== null && samePreviewPageUrl(url, input.url);
+      });
+      if (existing !== undefined) {
+        yield* previews.requestReveal({
+          threadId: input.threadId,
+          tabId: existing.tabId,
+          force: true,
+        });
+        return target;
+      }
+    }
     // A server tab with no automation owner: every client can show it, and no agent holds it.
     yield* previews.open({
       threadId: input.threadId,
       url: input.url,
       runtime: "server",
       reveal: true,
+      ...(input.target === "app" ? { revealForce: true } : {}),
     });
     return target;
   });

@@ -157,7 +157,10 @@ import {
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
+import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
+import { useThreadLeafSummary } from "../../state/leafPages.ts";
+import { openThreadLeafSummary } from "./ThreadLeafBadge.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
 import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
@@ -880,6 +883,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadId,
     enabled: serverBrowserEnabled,
   });
+  const leafSummary = useThreadLeafSummary(environmentId, threadId);
   const deviceSupportEnabled = useDeviceSupportEnabled(environmentId);
   const devicePreviewCount = useThreadDevicePreviewCount({
     environmentId,
@@ -894,6 +898,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const openDevicePreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("device");
     else navigation.push("ThreadDevicePreview", { environmentId, threadId });
+  };
+  const openLeafPages = () => {
+    if (leafSummary === null) return;
+    openThreadLeafSummary(leafSummary, m, (url) => {
+      if (canUseInspectorColumn) {
+        openInspectorPreview({ type: "localPreview", environmentId, url });
+      } else {
+        openLocalPreview(navigation, threadRef, url);
+      }
+    });
   };
   const previewRevision =
     previewTarget === null
@@ -1179,6 +1193,34 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    ...(leafSummary !== null && inspectorPreview === undefined
+      ? [
+          {
+            id: "leaf",
+            title:
+              leafSummary.questionCount > 0
+                ? m(
+                    msg`${plural(
+                      { count: leafSummary.questionCount },
+                      {
+                        one: part`Leaf (${{ count: leafSummary.questionCount }} question)`,
+                        other: part`Leaf (${{ count: leafSummary.questionCount }} questions)`,
+                      },
+                    )}`,
+                  )
+                : m(
+                    msg`${plural(
+                      { count: leafSummary.pageCount },
+                      {
+                        "=1": "Leaf",
+                        other: part`Leaf (${{ count: leafSummary.pageCount }})`,
+                      },
+                    )}`,
+                  ),
+            systemImage: "leaf",
+          },
+        ]
+      : []),
     ...(cwd === null || inspectorPreview !== undefined
       ? []
       : [
@@ -1424,6 +1466,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       openDevicePreview();
                     } else if (id === "browser") {
                       openBrowserPreview();
+                    } else if (id === "leaf") {
+                      openLeafPages();
                     } else if (id === "git") {
                       if (canUseInspector) toggleInspectorMode("git");
                       else navigation.push("GitOverview", { environmentId, threadId });

@@ -98,6 +98,10 @@ import {
   type ThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "../thread/ThreadHostPressureIcon.tsx";
+import type { ThreadLeafSummary } from "@t3tools/client-runtime/state/leaf-pages";
+import { useThreadLeafSummary } from "../../state/leafPages.ts";
+import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { ThreadLeafBadge, openThreadLeafSummary } from "../thread/ThreadLeafBadge.tsx";
 import * as Actions from "./threadListActions.ts";
 import {
   addThreadToNewGroup,
@@ -745,6 +749,8 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
+  readonly leafSummary: ThreadLeafSummary | null;
+  readonly onOpenLeafPage: (() => void) | undefined;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
@@ -849,6 +855,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const hostPressure = live?.hostPressure ?? null;
+  const leafSummary = live?.leafSummary ?? null;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
@@ -938,7 +945,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : undefined
       }
       topTrailing={
-        props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
+        props.hasQueuedMessages || props.pinned || hostPressure !== null || leafSummary !== null ? (
           <>
             {props.hasQueuedMessages ? (
               <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -949,6 +956,14 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             {hostPressure === null ? null : (
               <ThreadHostPressureIcon
                 note={hostPressure}
+                opacity={fadeOpacity}
+                {...(tone.status === null ? {} : { color: tone.status })}
+              />
+            )}
+            {leafSummary === null ? null : (
+              <ThreadLeafBadge
+                summary={leafSummary}
+                onPress={live?.onOpenLeafPage}
                 opacity={fadeOpacity}
                 {...(tone.status === null ? {} : { color: tone.status })}
               />
@@ -1107,6 +1122,14 @@ function defaultThreadCard(
           {live.hostPressure === null ? null : (
             <ThreadHostPressureIcon
               note={live.hostPressure}
+              opacity={fadeOpacity}
+              {...(tone.status === null ? {} : { color: tone.status })}
+            />
+          )}
+          {live.leafSummary === null ? null : (
+            <ThreadLeafBadge
+              summary={live.leafSummary}
+              onPress={live.onOpenLeafPage}
               opacity={fadeOpacity}
               {...(tone.status === null ? {} : { color: tone.status })}
             />
@@ -1596,6 +1619,7 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  const leafSummary = useThreadLeafSummary(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     requestSearchMatchJump(context.searchMatch);
@@ -1636,8 +1660,21 @@ function ThreadListRowView(props: ThreadRowData) {
             if (issue) openIssue(issue);
           });
         };
+  const openLeafPage =
+    leafSummary === null
+      ? undefined
+      : () =>
+          openThreadLeafSummary(leafSummary, m, (url) =>
+            openLocalPreview(
+              navigation,
+              { environmentId: thread.environmentId, threadId: thread.id },
+              url,
+            ),
+          );
   const live: ThreadCardLive = {
     hostPressure,
+    leafSummary,
+    onOpenLeafPage: selectionMode ? undefined : openLeafPage,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
       if (pr.opensList) {
@@ -1818,6 +1855,13 @@ function ThreadListRowView(props: ThreadRowData) {
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}
+            {...(tone.status === null ? {} : { color: tone.status })}
+          />
+        )}
+        {leafSummary === null ? null : (
+          <ThreadLeafBadge
+            summary={leafSummary}
+            onPress={live.onOpenLeafPage}
             {...(tone.status === null ? {} : { color: tone.status })}
           />
         )}

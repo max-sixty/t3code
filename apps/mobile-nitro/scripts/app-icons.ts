@@ -25,6 +25,7 @@ const TABLER_GLYPHS: Record<string, string> = {
   "git.pull-request.draft": "IconGitPullRequestDraft",
   "git.commit": "IconGitCommit",
   "git.issue": "IconCircleDot",
+  leaf: "IconLeaf",
   robot: "IconRobot",
   "user.exclamation": "IconUserExclamation",
 };

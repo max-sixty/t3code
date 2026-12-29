@@ -15,6 +15,7 @@ import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -313,6 +314,7 @@ const OPEN_IN_THREAD_TIMEOUT = "30 seconds";
  */
 export const openBrowserUrl = Effect.fn("cli.browser.open")(function* <E1, R1, E2, R2>(input: {
   readonly url: string;
+  readonly inApp?: boolean;
   readonly openInThread: (
     threadId: ThreadId,
     url: string,
@@ -328,6 +330,9 @@ export const openBrowserUrl = Effect.fn("cli.browser.open")(function* <E1, R1, E
         `Opened in T3 Code's browser. If the page does not load, use this URL: ${input.url}`,
       );
     }
+  }
+  if (input.inApp) {
+    return yield* Console.error(`Could not open in T3 Code's browser. Use this URL: ${input.url}`);
   }
   // xdg-open hands URLs to $BROWSER, which is this command.
   const hostEnv = Object.fromEntries(
@@ -347,6 +352,7 @@ const openInThread = Effect.fn("cli.browser.openInThread")(function* (
   flags: CliAuthLocationFlags,
   threadId: ThreadId,
   url: string,
+  options?: { readonly inApp?: boolean; readonly reuse?: boolean },
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, {
@@ -362,7 +368,15 @@ const openInThread = Effect.fn("cli.browser.openInThread")(function* (
   }
   return yield* Effect.gen(function* () {
     const client = yield* serverClient(runtimeState.value.origin, [AuthPreviewOperateScope]);
-    const { target } = yield* client.preview.open({ headers: {}, payload: { threadId, url } });
+    const { target } = yield* client.preview.open({
+      headers: {},
+      payload: {
+        threadId,
+        url,
+        ...(options?.inApp ? { target: "app" as const } : {}),
+        ...(options?.reuse ? { reuse: true } : {}),
+      },
+    });
     return target;
   }).pipe(
     Effect.timeout(OPEN_IN_THREAD_TIMEOUT),
@@ -379,17 +393,30 @@ const openInThread = Effect.fn("cli.browser.openInThread")(function* (
 
 const browserOpenCommand = Command.make("open", {
   ...authLocationFlags,
+  inApp: Flag.Boolean("in-app").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription(
+      "Open in T3's built-in thread browser only, without falling back to the host browser.",
+    ),
+  ),
+  reuse: Flag.Boolean("reuse").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription(
+      "Reveal an already-open tab for the same page instead of opening a new one.",
+    ),
+  ),
   url: Argument.String("url").pipe(Argument.withDescription("The page to open.")),
 }).pipe(
   Command.withDescription(
     "Open a URL in the browser of the thread whose terminal runs this, or else in this host's browser.",
   ),
-  Command.withHandler(({ url, ...flags }) =>
+  Command.withHandler(({ inApp, reuse, url, ...flags }) =>
     Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       yield* openBrowserUrl({
         url,
-        openInThread: (threadId, target) => openInThread(flags, threadId, target),
+        inApp,
+        openInThread: (threadId, target) => openInThread(flags, threadId, target, { inApp, reuse }),
         openOnHost: launcher.launchBrowser,
       });
     }).pipe(Effect.provide(ExternalLauncher.layer)),

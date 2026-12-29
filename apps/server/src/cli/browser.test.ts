@@ -254,3 +254,21 @@ it.effect.each([
     expect({ thread, host, printed: yield* TestConsole.errorLines }).toEqual(input.expected);
   }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
 );
+
+it.effect(
+  "t3 browser open --in-app never falls back to the host browser when T3 is unreachable",
+  () =>
+    Effect.gen(function* () {
+      const host: Array<string> = [];
+      yield* openBrowserUrl({
+        url: OAUTH_URL,
+        inApp: true,
+        openInThread: () => Effect.fail("unreachable"),
+        openOnHost: (url) => Effect.sync(() => void host.push(url)),
+      }).pipe(Effect.provideService(HostProcess.Environment, { T3CODE_THREAD_ID: "thread-1" }));
+      expect(host).toEqual([]);
+      expect(yield* TestConsole.errorLines).toEqual([
+        `Could not open in T3 Code's browser. Use this URL: ${OAUTH_URL}`,
+      ]);
+    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
+);
