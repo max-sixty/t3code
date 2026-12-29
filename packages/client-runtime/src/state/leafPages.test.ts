@@ -2,7 +2,13 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewSessionSnapshot, ThreadLeafPage } from "@t3tools/contracts/preview";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findExistingLeafTab, groupLeafPagesByThread } from "./leafPages.ts";
+import {
+  buildPromoteMessageToLeafPrompt,
+  buildPromotePlanToLeafPrompt,
+  findExistingLeafTab,
+  groupLeafPagesByThread,
+  shouldOfferPromoteMessageToLeaf,
+} from "./leafPages.ts";
 
 const makePage = (
   overrides: Partial<ThreadLeafPage> & { readonly pageKey: string },
@@ -103,5 +109,31 @@ describe("findExistingLeafTab", () => {
     expect(
       findExistingLeafTab([failed, automated], "http://127.0.0.1:41234/?t=abc"),
     ).toBeUndefined();
+  });
+});
+
+describe("Leaf promotion helpers", () => {
+  it("offers promotion for substantial, headed, or tabular replies but skips tiny snippets and code comments", () => {
+    expect(shouldOfferPromoteMessageToLeaf("Done.")).toBe(false);
+    expect(shouldOfferPromoteMessageToLeaf("Fixed the typo in foo.ts.")).toBe(false);
+    expect(shouldOfferPromoteMessageToLeaf("```sh\n# install deps\npnpm install\n```")).toBe(false);
+    expect(shouldOfferPromoteMessageToLeaf("## Options\n- A\n- B")).toBe(true);
+    expect(shouldOfferPromoteMessageToLeaf("| A | B |\n|---|---|\n| 1 | 2 |")).toBe(true);
+    expect(shouldOfferPromoteMessageToLeaf("x".repeat(300))).toBe(true);
+  });
+
+  it("builds plan and message promotion prompts with clean excerpts, sanitized quotes, and safe emoji slicing", () => {
+    expect(buildPromotePlanToLeafPrompt('Migration "v2"\nPlan')).toContain(
+      "\"Migration 'v2' Plan\"",
+    );
+    expect(buildPromotePlanToLeafPrompt(null)).not.toContain('"');
+    expect(
+      buildPromoteMessageToLeafPrompt(
+        "```ts\nconst x = 1;\n```\n---\n## **Storage** Tradeoffs\nDetails",
+      ),
+    ).toContain('"Storage Tradeoffs"');
+    expect(buildPromoteMessageToLeafPrompt("```sh\necho hi\n```")).toContain("previous response");
+    const emojiPrompt = buildPromoteMessageToLeafPrompt(`${"a".repeat(70)}🚀✨done`);
+    expect(emojiPrompt).not.toMatch(/[\uD800-\uDFFF](?![\uDC00-\uDFFF])/u);
   });
 });

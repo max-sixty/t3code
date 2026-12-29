@@ -14,6 +14,7 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { useEnvironmentLeafAvailable } from "../../state/leafPages";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CopyTextButton } from "./CopyTextButton";
@@ -23,15 +24,40 @@ export function ProposedPlanCard(props: {
   readonly workspaceRoot: string | null | undefined;
   readonly markdown: string;
   readonly renderMarkdown: (text: string) => ReactNode;
+  readonly onOpenInLeaf?: ((title: string | null) => Promise<void>) | undefined;
 }) {
   const m = useMessages();
   const gt = useGT();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
+  const leafAvailable = useEnvironmentLeafAvailable(props.environmentId);
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const inFlight = useRef(false);
+  const leafInFlight = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [openingInLeaf, setOpeningInLeaf] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
+  const title = proposedPlanTitle(props.markdown);
+
+  const openInLeaf = () => {
+    const handler = props.onOpenInLeaf;
+    if (!handler || leafInFlight.current) return;
+    leafInFlight.current = true;
+    setOpeningInLeaf(true);
+    const errorTitle = gt`Could not open in Leaf`;
+    const fallbackError = gt`Try again.`;
+    void handler(title ?? null).then(
+      () => {
+        leafInFlight.current = false;
+        setOpeningInLeaf(false);
+      },
+      (error: unknown) => {
+        leafInFlight.current = false;
+        setOpeningInLeaf(false);
+        Dialog.alert(errorTitle, error instanceof Error ? error.message : fallbackError);
+      },
+    );
+  };
 
   const save = async (path: string) => {
     const relativePath = path.trim();
@@ -62,12 +88,12 @@ export function ProposedPlanCard(props: {
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="flex-row items-center gap-2">
         <Text accessibilityRole="header" className="flex-1 font-t3-bold text-base text-foreground">
-          {proposedPlanTitle(props.markdown) ?? gt`Proposed plan`}
+          {title ?? gt`Proposed plan`}
         </Text>
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
       </View>
       {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
-      <View className="flex-row">
+      <View className="flex-row flex-wrap gap-2">
         <Button
           label={saving ? gt`Saving...` : gt`Save to workspace`}
           tone="secondary"
@@ -83,6 +109,14 @@ export function ProposedPlanCard(props: {
             })
           }
         />
+        {leafAvailable && props.onOpenInLeaf ? (
+          <Button
+            label={openingInLeaf ? gt`Opening...` : gt`Open in Leaf`}
+            tone="secondary"
+            disabled={openingInLeaf}
+            onPress={openInLeaf}
+          />
+        ) : null}
       </View>
     </View>
   );

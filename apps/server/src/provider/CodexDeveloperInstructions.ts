@@ -6,6 +6,7 @@ import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
+  type T3LeafInstructionContext,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
@@ -16,6 +17,7 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly homeWidgets?: boolean;
+  readonly leaf?: T3LeafInstructionContext | undefined;
 }
 
 const normalizeAvailability = (
@@ -52,6 +54,7 @@ export function buildCodexAdditionalContext(
       t3CodeOrchestrationSections(availability.nativeSubagents, {
         themeRouting: true,
         widgetRouting: availability.homeWidgets === true,
+        ...(availability.leaf === undefined ? {} : { leaf: availability.leaf }),
       }).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },

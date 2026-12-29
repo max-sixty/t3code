@@ -8,6 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
+  ExtraCliBinDirectories,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "./instanceEnvironment.ts";
@@ -182,6 +183,41 @@ describe("mergeProviderInstanceEnvironment", () => {
         PATH: "/bin",
       });
     }),
+  );
+
+  it.effect(
+    "appends ExtraCliBinDirectories after existing PATH entries without touching PATH-less envs",
+    () =>
+      Effect.gen(function* () {
+        const withExtra = Effect.provideService(
+          ExtraCliBinDirectories,
+          Effect.succeed(["/opt/leaf/bin", "/usr/bin/"]),
+        );
+        expect(
+          yield* mergeProviderInstanceEnvironment(undefined, { PATH: "/usr/bin:/bin" }).pipe(
+            withExtra,
+            Effect.provideService(HostProcess.Platform, "darwin"),
+          ),
+        ).toEqual({
+          PATH: "/usr/bin:/bin:/opt/leaf/bin",
+        });
+        expect(
+          yield* mergeProviderInstanceEnvironment(
+            [{ name: "FOO", value: "bar", sensitive: false }],
+            { PATH: "/usr/bin" },
+          ).pipe(withExtra, Effect.provideService(HostProcess.Platform, "darwin")),
+        ).toEqual({
+          PATH: "/usr/bin:/opt/leaf/bin",
+          FOO: "bar",
+        });
+        // Overlays without PATH must stay PATH-less.
+        expect(
+          yield* mergeProviderInstanceEnvironment(undefined, { FOO: "bar" }).pipe(
+            withExtra,
+            Effect.provideService(HostProcess.Platform, "darwin"),
+          ),
+        ).toEqual({ FOO: "bar" });
+      }),
   );
 });
 

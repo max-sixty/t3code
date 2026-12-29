@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState, useId, type ComponentProps } from "react";
+import { memo, useState, useId, useRef, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { findRevealRef } from "./markdownFindContext";
 import {
@@ -18,7 +18,7 @@ import {
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
 import ChatMarkdown from "../ChatMarkdown";
-import { EllipsisIcon } from "lucide-react";
+import { EllipsisIcon, LeafIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -36,6 +36,7 @@ import {
 } from "../ui/dialog";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { projectEnvironment } from "~/state/projects";
+import { useEnvironmentLeafAvailable } from "~/state/leafPages";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -48,6 +49,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   workspaceRoot,
   findActive = false,
   citationSource,
+  onOpenInLeaf,
 }: {
   planMarkdown: string;
   environmentId: EnvironmentId;
@@ -56,6 +58,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   workspaceRoot: string | undefined;
   findActive?: boolean;
   citationSource?: Omit<ComponentProps<typeof AssistantCitationSource>, "children">;
+  onOpenInLeaf?: (() => Promise<void>) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -73,6 +76,9 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     if (expandKey !== null) setExpanded(true);
   }
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const leafAvailable = useEnvironmentLeafAvailable(environmentId);
+  const openInLeafInFlightRef = useRef(false);
+  const [isOpeningInLeaf, setIsOpeningInLeaf] = useState(false);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [lastSavePath, setLastSavePath] = useState("");
   const [isSavingToWorkspace, setIsSavingToWorkspace] = useState(false);
@@ -117,6 +123,29 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 
   const handleCopyPlan = () => {
     copyToClipboard(saveContents);
+  };
+
+  const handleOpenInLeaf = () => {
+    if (!onOpenInLeaf || openInLeafInFlightRef.current) return;
+    openInLeafInFlightRef.current = true;
+    setIsOpeningInLeaf(true);
+    void onOpenInLeaf()
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not open in Leaf`,
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, messages) ?? error.message)
+                : gt`An error occurred.`,
+          }),
+        );
+      })
+      .finally(() => {
+        openInLeafInFlightRef.current = false;
+        setIsOpeningInLeaf(false);
+      });
   };
 
   const openSaveDialog = () => {
@@ -196,27 +225,41 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             {title}
           </h3>
         </div>
-        <Menu>
-          <MenuTrigger
-            render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="outline" />}
-          >
-            <EllipsisIcon aria-hidden="true" className="size-4" />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem onClick={handleCopyPlan}>
-              {isCopied ? gt`Copied!` : gt`Copy to clipboard`}
-            </MenuItem>
-            <MenuItem onClick={handleDownload}>
-              <T>Download as markdown</T>
-            </MenuItem>
-            <MenuItem
-              onClick={openSaveDialog}
-              disabled={!canWriteFiles || !workspaceRoot || isSavingToWorkspace}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {leafAvailable && onOpenInLeaf ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={isOpeningInLeaf}
+              onClick={handleOpenInLeaf}
             >
-              <T>Save to workspace</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+              <LeafIcon aria-hidden="true" className="size-3.5" />
+              {isOpeningInLeaf ? gt`Opening...` : <T>Open in Leaf</T>}
+            </Button>
+          ) : null}
+          <Menu>
+            <MenuTrigger
+              render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="outline" />}
+            >
+              <EllipsisIcon aria-hidden="true" className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={handleCopyPlan}>
+                {isCopied ? gt`Copied!` : gt`Copy to clipboard`}
+              </MenuItem>
+              <MenuItem onClick={handleDownload}>
+                <T>Download as markdown</T>
+              </MenuItem>
+              <MenuItem
+                onClick={openSaveDialog}
+                disabled={!canWriteFiles || !workspaceRoot || isSavingToWorkspace}
+              >
+                <T>Save to workspace</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
       </div>
       <div className="mt-4">
         <div

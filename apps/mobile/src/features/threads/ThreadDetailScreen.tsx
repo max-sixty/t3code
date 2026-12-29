@@ -260,6 +260,10 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import {
+  buildPromoteMessageToLeafPrompt,
+  buildPromotePlanToLeafPrompt,
+} from "@t3tools/client-runtime/state/leaf-pages";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -1914,6 +1918,18 @@ function ThreadDetailBody(
       !props.isSavingQueuedEdit &&
       props.composerDraftKey !== null
         ? props.onAttachPreviewFile
+        : undefined,
+    onOpenPlanInLeaf:
+      props.canOperateThread && !isProviderSubagent
+        ? async (title) => {
+            await props.onSendCommand(buildPromotePlanToLeafPrompt(title));
+          }
+        : undefined,
+    onOpenMessageInLeaf:
+      props.canOperateThread && !isProviderSubagent
+        ? async (text) => {
+            await props.onSendCommand(buildPromoteMessageToLeafPrompt(text));
+          }
         : undefined,
     onUseArtifactTemplate: handleUseArtifactTemplate,
   } satisfies Omit<ComponentProps<typeof ThreadFeed>, "feed">;

@@ -1,4 +1,10 @@
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  buildPromoteMessageToLeafPrompt,
+  buildPromotePlanToLeafPrompt,
+  shouldOfferPromoteMessageToLeaf,
+} from "@t3tools/client-runtime/state/leaf-pages";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -7,6 +13,7 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
+import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -15,10 +22,10 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, LayoutGridIcon, LeafIcon, ReplyIcon } from "lucide-react";
 import {
   captureAssistantMessageOpening,
   type AssistantCitationSourceAnchor,
@@ -30,6 +37,8 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import { useEnvironmentLeafAvailable } from "../../state/leafPages";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -308,6 +317,7 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming ? <AssistantOpenInLeafButton message={message} /> : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton
           id={`${ctx.routeThreadKey}:${message.id}`}
@@ -377,6 +387,68 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   );
 }
 
+function AssistantOpenInLeafButton({ message }: { message: ChatMessage }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const messages = useMessages();
+  const leafAvailable = useEnvironmentLeafAvailable(ctx.activeThreadEnvironmentId);
+  const inFlightRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  const onSendAppMessage = ctx.onSendAppMessage;
+  if (
+    !leafAvailable ||
+    !ctx.canOperateThread ||
+    !onSendAppMessage ||
+    !shouldOfferPromoteMessageToLeaf(message.text)
+  ) {
+    return null;
+  }
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={busy}
+          onClick={() => {
+            if (inFlightRef.current) return;
+            inFlightRef.current = true;
+            setBusy(true);
+            void onSendAppMessage(buildPromoteMessageToLeafPrompt(message.text))
+              .catch((error: unknown) => {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: gt`Could not open in Leaf`,
+                    description:
+                      error instanceof Error
+                        ? (thrownErrorMessage(error, messages) ?? error.message)
+                        : gt`An error occurred.`,
+                  }),
+                );
+              })
+              .finally(() => {
+                inFlightRef.current = false;
+                setBusy(false);
+              });
+          }}
+          aria-label={gt`Open in Leaf`}
+        />
+      }
+      label={
+        <>
+          <T>Open in Leaf</T>
+        </>
+      }
+    >
+      <LeafIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
+    </SharedTooltipTrigger>
+  );
+}
+
 function AssistantStatusBadge({ status }: { status: string }) {
   return (
     <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
@@ -413,6 +485,14 @@ export function ProposedPlanTimelineRow({
   row: Extract<TimelineRow, { kind: "proposed-plan" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const onSendAppMessage = ctx.onSendAppMessage;
+  const onOpenInLeaf =
+    ctx.canOperateThread && onSendAppMessage
+      ? () =>
+          onSendAppMessage(
+            buildPromotePlanToLeafPrompt(proposedPlanTitle(row.proposedPlan.planMarkdown)),
+          )
+      : undefined;
 
   return (
     <div className="min-w-0 px-1 py-0.5">
@@ -423,6 +503,7 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        onOpenInLeaf={onOpenInLeaf}
         citationSource={{
           messageId: MessageId.make(row.id),
           ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),

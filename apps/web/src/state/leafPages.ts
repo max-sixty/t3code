@@ -51,6 +51,14 @@ export const environmentLeafPagesAtom = createEnvironmentLeafPagesAtom({
   label: "web-environment-leaf-pages",
 });
 
+/** True while this environment's server has a discovered `leaf` binary. */
+export function useEnvironmentLeafAvailable(environmentId: EnvironmentId): boolean {
+  return useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.leafAvailable === true,
+  );
+}
+
 /** Selects only this thread's summary so unrelated thread rows never re-render. */
 export function useThreadLeafSummary(
   environmentId: EnvironmentId,

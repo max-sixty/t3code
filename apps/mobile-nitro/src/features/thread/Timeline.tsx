@@ -132,6 +132,8 @@ import {
   isMediaAttachment,
   UserMessageMedia,
 } from "./MessageAttachments.tsx";
+import { shouldOfferPromoteMessageToLeaf } from "@t3tools/client-runtime/state/leaf-pages";
+import { useEnvironmentLeafAvailable } from "../../state/leafPages.ts";
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -151,6 +153,8 @@ export interface TimelineActions {
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly openAgents: () => void;
+  readonly onOpenPlanInLeaf?: ((title: string | null) => Promise<void>) | undefined;
+  readonly onOpenMessageInLeaf?: ((text: string) => Promise<void>) | undefined;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
 }
@@ -1045,6 +1049,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
+          {hasText ? <OpenMessageInLeafButton text={text} /> : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}
           </Text>
@@ -1841,18 +1846,64 @@ const WorkRow = memo(function WorkRow(props: {
   );
 });
 
+function OpenMessageInLeafButton(props: { readonly text: string }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef, onOpenMessageInLeaf } = useActions();
+  const leafAvailable = useEnvironmentLeafAvailable(threadRef.environmentId);
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  if (!leafAvailable || !onOpenMessageInLeaf || !shouldOfferPromoteMessageToLeaf(props.text)) {
+    return null;
+  }
+
+  return (
+    <Pressable
+      disabled={busy}
+      onPress={() => {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
+        void onOpenMessageInLeaf(props.text).finally(() => {
+          inFlight.current = false;
+          setBusy(false);
+        });
+      }}
+      accessibilityTitle={m(msg("Open in Leaf"))}
+      layout={COPY_LAYOUT_30}
+    >
+      <Icon name="leaf" size={13} color={theme.iconSubtle} />
+    </Pressable>
+  );
+}
+
 function ProposedPlan(props: { readonly planId: string; readonly markdown: string }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, onOpenPlanInLeaf } = useActions();
   const onCite = useCiteSelection(MessageId.make(props.planId));
   const canWrite = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
+  const leafAvailable = useEnvironmentLeafAvailable(threadRef.environmentId);
   const inFlight = useRef(false);
+  const leafInFlight = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [openingInLeaf, setOpeningInLeaf] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
+  const title = proposedPlanTitle(props.markdown);
+
+  const openInLeaf = () => {
+    if (!onOpenPlanInLeaf || leafInFlight.current) return;
+    leafInFlight.current = true;
+    setOpeningInLeaf(true);
+    void onOpenPlanInLeaf(title ?? null).finally(() => {
+      leafInFlight.current = false;
+      setOpeningInLeaf(false);
+    });
+  };
 
   const save = async (entered: string) => {
     const relativePath = entered.trim();
@@ -1892,7 +1943,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
-            {proposedPlanTitle(props.markdown) ?? m(msg("Proposed plan"))}
+            {title ?? m(msg("Proposed plan"))}
           </Text>
           <CopyButton text={contents} size={30} title={m(msg("Copy plan"))} />
           {canQuote ? (
@@ -1919,7 +1970,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
-        <View layout={{ flexDirection: "row" }}>
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
             tone="secondary"
@@ -1935,6 +1986,15 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
               });
             }}
           />
+          {leafAvailable && onOpenPlanInLeaf ? (
+            <Button
+              label={openingInLeaf ? m(msg("Opening...")) : m(msg("Open in Leaf"))}
+              tone="secondary"
+              compact
+              disabled={openingInLeaf}
+              onPress={openInLeaf}
+            />
+          ) : null}
         </View>
       </View>
     </View>

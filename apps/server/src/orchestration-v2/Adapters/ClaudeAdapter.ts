@@ -288,6 +288,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { withExtraCliBinPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   extractStreamedToolField,
@@ -3137,6 +3138,7 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  readonly leaf?: { readonly skillPath: string | null } | undefined;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3315,6 +3317,7 @@ export function makeClaudeQueryOptions(input: {
             ? ""
             : t3CodeOrchestrationInstructions({
                 widgetRouting: input.homeWidgetsAvailable === true,
+                ...(input.leaf === undefined ? {} : { leaf: input.leaf }),
               }) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
@@ -4804,6 +4807,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly sdkSettings?: ClaudeSdkSettings;
     /** Identifies the workspace variables: a process keeps the ones it started with. */
     readonly environmentKey?: string;
+    readonly leaf?: { readonly skillPath: string | null } | undefined;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
@@ -4811,6 +4815,7 @@ export function claudeEffectiveQueryPolicyKey(
   return JSON.stringify({
     workspace,
     environment: mcpOverrides.environmentKey ?? "[]",
+    ...(mcpOverrides.leaf === undefined ? {} : { leaf: mcpOverrides.leaf }),
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -17202,7 +17207,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
-            { ...mcpOverrides, environmentKey },
+            {
+              ...mcpOverrides,
+              environmentKey,
+              ...(mcpSession?.leaf === undefined ? {} : { leaf: mcpSession.leaf }),
+            },
             turnInput.runtimePolicy.workspace,
           );
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
@@ -17210,6 +17219,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
               turnInput.runtimePolicy,
             ),
+            ...(mcpSession?.leaf === undefined ? {} : { leaf: mcpSession.leaf }),
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -17497,10 +17507,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              {
+              yield* withExtraCliBinPath({
                 ...adapterOptions.environment,
                 ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
-              },
+              }),
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -17520,6 +17530,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
               (flags) => flags.homeWidgets,
             ),
+            ...(mcpSession?.leaf === undefined ? {} : { leaf: mcpSession.leaf }),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

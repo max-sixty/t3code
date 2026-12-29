@@ -5,6 +5,8 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
+  T3_MCP_LEAF_ENV,
+  T3_MCP_LEAF_SKILL_PATH_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
@@ -78,6 +80,19 @@ describe("pi T3 MCP injection", () => {
       });
       assert.equal(gated.env[T3_MCP_BROWSER_TOOLS_ENV], preview ? "1" : "0");
     }
+    const withLeaf = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        [T3_MCP_LEAF_ENV]: "stale",
+        [T3_MCP_LEAF_SKILL_PATH_ENV]: "/stale/SKILL.md",
+      },
+      extensionPath: "/tmp/extension.ts",
+      mcpSession: { ...mcpSession, leaf: { skillPath: "/opt/leaf/skills/leaf/SKILL.md" } },
+    });
+    assert.equal(withLeaf.env[T3_MCP_LEAF_ENV], "1");
+    assert.equal(withLeaf.env[T3_MCP_LEAF_SKILL_PATH_ENV], "/opt/leaf/skills/leaf/SKILL.md");
+    assert.isUndefined(launch.env[T3_MCP_LEAF_ENV]);
+    assert.isUndefined(launch.env[T3_MCP_LEAF_SKILL_PATH_ENV]);
     assert.equal(launch.env[T3_PI_RUNTIME_MODE_ENV], "approval-required");
     assert.equal(launch.env[T3_PI_MCP_EXTENSION_PATH_ENV], "/tmp/cache/pi-t3-mcp-extension.ts");
 

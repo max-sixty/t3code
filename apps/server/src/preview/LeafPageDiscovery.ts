@@ -28,7 +28,10 @@ const WATCH_DEBOUNCE = Duration.millis(120);
 const ABSENT_POLL_INTERVAL = Duration.seconds(3);
 const LIVENESS_POLL_INTERVAL = Duration.seconds(5);
 const LIVENESS_PROBE_TIMEOUT = Duration.millis(500);
+const LIVENESS_PROBE_CONCURRENCY = 8;
 const SERVER_LOCK_FILE = "server.lock";
+// Leaf's unauthorized JSON message on keyed pages when queried without `?t=` (never transmit `?t=` on liveness probes).
+const LEAF_NO_KEY_MARKER = "open the link your agent gave you";
 
 const RawLeafListingSchema = Schema.fromJsonString(
   Schema.Struct({
@@ -78,7 +81,16 @@ const make = Effect.gen(function* () {
   const pathService = yield* Path.Path;
   const env = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
+  const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
+
+  const isLocalInterfaceAddress = (hostname: string): boolean => {
+    const bare =
+      hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+    return Object.values(networkInterfaces())
+      .flat()
+      .some((entry) => entry?.address === bare);
+  };
 
   const xdg = env.XDG_STATE_HOME?.trim();
   const stateBase =
@@ -86,18 +98,104 @@ const make = Effect.gen(function* () {
   const listingsDir = pathService.join(stateBase, "leaf", "page-listings");
 
   // Clean Leaf exits truncate `server.lock`, while SIGKILL/crash leaves `server_id` behind.
-  // Probing loopback URLs with HEAD rejects crashed servers in <1 ms on ECONNREFUSED.
-  const isReachable = (url: string, parsed: URL): Effect.Effect<boolean> => {
-    if (!isLoopbackHost(parsed.hostname)) return Effect.succeed(true);
-    return httpClient.execute(HttpClientRequest.head(url)).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.as(true),
-      Effect.scoped,
-      Effect.timeoutOption(LIVENESS_PROBE_TIMEOUT),
-      Effect.map((option) => option._tag === "Some"),
-      Effect.orElseSucceed(() => false),
-    );
+  // Probe without `?t=` (never leak the machine host key to a reused local port), accept only
+  // Leaf's own 401 key prompt or 200 OK, and fall back to `[::1]` for IPv6-only custom-host binds.
+  const livenessProbeUrls = (parsed: URL): ReadonlyArray<string> => {
+    const port = parsed.port || (parsed.protocol === "http:" ? "80" : "");
+    if (isLoopbackHost(parsed.hostname) || isLocalInterfaceAddress(parsed.hostname)) {
+      return [`${parsed.origin}${parsed.pathname}`];
+    }
+    if (parsed.protocol === "http:" && port.length > 0) {
+      return [
+        `http://127.0.0.1:${port}${parsed.pathname}`,
+        `http://[::1]:${port}${parsed.pathname}`,
+      ];
+    }
+    return [];
   };
+
+  const probeLeafEndpoint = Effect.fnUntraced(function* (probeUrl: string) {
+    return yield* httpClient
+      .execute(
+        HttpClientRequest.get(probeUrl).pipe(
+          HttpClientRequest.setHeader("accept", "application/json"),
+        ),
+      )
+      .pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.flatMap((response) => {
+          if (response.status === 200) return Effect.succeed(true);
+          if (response.status === 401) {
+            return response.text.pipe(
+              Effect.map((body) => body.includes(LEAF_NO_KEY_MARKER)),
+              Effect.orElseSucceed(() => false),
+            );
+          }
+          return Effect.succeed(false);
+        }),
+        Effect.scoped,
+        Effect.timeoutOption(LIVENESS_PROBE_TIMEOUT),
+        Effect.map((option) => option._tag === "Some" && option.value),
+        Effect.orElseSucceed(() => false),
+      );
+  });
+
+  const isReachable = Effect.fnUntraced(function* (parsed: URL): Effect.fn.Return<boolean> {
+    const candidates = livenessProbeUrls(parsed);
+    if (candidates.length === 0) return true;
+    for (const candidate of candidates) {
+      if (yield* probeLeafEndpoint(candidate)) return true;
+    }
+    return false;
+  });
+
+  const inspectListingFile = Effect.fnUntraced(function* (
+    name: string,
+  ): Effect.fn.Return<ThreadLeafPage | null> {
+    const pageKey = name.slice(0, -".json".length).trim();
+    if (pageKey.length === 0 || pageKey.length > 128) return null;
+    const raw = yield* fs
+      .readFileString(pathService.join(listingsDir, name))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (raw === null) return null;
+    const decoded = decodeRawLeafListing(raw);
+    if (decoded._tag !== "Some") return null;
+    const listing = decoded.value;
+    const claimSession = listing.claim_session?.trim();
+    const pageDir = listing.page.trim();
+    const serverId = listing.server_id.trim();
+    const url = listing.url.trim();
+    const parsedUrl = parseHttpUrl(url);
+    if (
+      !claimSession ||
+      !pageDir ||
+      !pathService.isAbsolute(pageDir) ||
+      !serverId ||
+      parsedUrl === null
+    ) {
+      return null;
+    }
+    const lockContent = yield* fs
+      .readFileString(pathService.join(pageDir, SERVER_LOCK_FILE))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (lockContent === null || lockContent.trim() !== serverId) return null;
+    if (!(yield* isReachable(parsedUrl))) return null;
+
+    const questions = listing.questions ?? [];
+    const rawFirstTitle = questions.find(
+      (row) => typeof row.title === "string" && row.title.trim().length > 0,
+    )?.title;
+    const rawTitle = listing.title?.trim();
+    return {
+      pageKey,
+      threadId: ThreadId.make(claimSession),
+      title: truncatePreviewTitle(rawTitle && rawTitle.length > 0 ? rawTitle : "Leaf page"),
+      url,
+      questionCount: questions.length,
+      unreadCount: nonNegativeInt(listing.threads?.unread),
+      firstQuestionTitle: rawFirstTitle ? truncatePreviewTitle(rawFirstTitle.trim()) : null,
+    };
+  });
 
   const scan: Effect.Effect<ReadonlyArray<ThreadLeafPage>> = Effect.gen(function* () {
     const entries = yield* fs
@@ -106,53 +204,10 @@ const make = Effect.gen(function* () {
     if (entries.length === 0) return [];
 
     const jsonFiles = entries.filter((name) => name.endsWith(".json"));
-    const pages: Array<ThreadLeafPage> = [];
-
-    for (const name of jsonFiles) {
-      const pageKey = name.slice(0, -".json".length).trim();
-      if (pageKey.length === 0 || pageKey.length > 128) continue;
-      const raw = yield* fs
-        .readFileString(pathService.join(listingsDir, name))
-        .pipe(Effect.orElseSucceed(() => null));
-      if (raw === null) continue;
-      const decoded = decodeRawLeafListing(raw);
-      if (decoded._tag !== "Some") continue;
-      const listing = decoded.value;
-      const claimSession = listing.claim_session?.trim();
-      const pageDir = listing.page.trim();
-      const serverId = listing.server_id.trim();
-      const url = listing.url.trim();
-      const parsedUrl = parseHttpUrl(url);
-      if (
-        !claimSession ||
-        !pageDir ||
-        !pathService.isAbsolute(pageDir) ||
-        !serverId ||
-        parsedUrl === null
-      ) {
-        continue;
-      }
-      const lockContent = yield* fs
-        .readFileString(pathService.join(pageDir, SERVER_LOCK_FILE))
-        .pipe(Effect.orElseSucceed(() => null));
-      if (lockContent === null || lockContent.trim() !== serverId) continue;
-      if (!(yield* isReachable(url, parsedUrl))) continue;
-
-      const questions = listing.questions ?? [];
-      const rawFirstTitle = questions.find(
-        (row) => typeof row.title === "string" && row.title.trim().length > 0,
-      )?.title;
-      const rawTitle = listing.title?.trim();
-      pages.push({
-        pageKey,
-        threadId: ThreadId.make(claimSession),
-        title: truncatePreviewTitle(rawTitle && rawTitle.length > 0 ? rawTitle : "Leaf page"),
-        url,
-        questionCount: questions.length,
-        unreadCount: nonNegativeInt(listing.threads?.unread),
-        firstQuestionTitle: rawFirstTitle ? truncatePreviewTitle(rawFirstTitle.trim()) : null,
-      });
-    }
+    const inspected = yield* Effect.forEach(jsonFiles, inspectListingFile, {
+      concurrency: LIVENESS_PROBE_CONCURRENCY,
+    });
+    const pages = inspected.filter((page): page is ThreadLeafPage => page !== null);
 
     return pages.toSorted(
       (a, b) =>

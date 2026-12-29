@@ -858,8 +858,16 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
+    const leafSkillPath = env(piMcpConfig.LEAF_SKILL_PATH_ENV);
+    const leafInstruction =
+      env(piMcpConfig.LEAF_ENV) === "1"
+        ? leafSkillPath !== undefined
+          ? `\n- Interactive plans, reviews, or decisions with Leaf: \`leaf\` is on \`PATH\`; read \`${leafSkillPath}\` before creating or updating a page. Claimed Leaf pages open automatically in T3's browser panel.`
+          : "\n- Interactive plans, reviews, or decisions with Leaf: `leaf` is on `PATH`; claimed Leaf pages open automatically in T3's browser panel."
+        : "";
     const instructions =
       orchestration +
+      leafInstruction +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");

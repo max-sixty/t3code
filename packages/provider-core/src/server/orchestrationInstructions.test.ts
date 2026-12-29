@@ -217,4 +217,58 @@ describe("T3 device instructions", () => {
     const prose = "Why does <t3_code_instructions> show up in chat?";
     assert.equal(stripT3PromptInstructions(prose), prose);
   });
+
+  it("adds zero-setup Leaf guidance only when Leaf is installed and round-trips ACP stripping", () => {
+    const withSkill = t3OrchestrationSystemPrompt(true, false, true, {
+      skillPath: "/Users/dev/.claude/plugins/cache/leaf/leaf/abc/skills/leaf/SKILL.md",
+    });
+    assert.isDefined(withSkill);
+    assert.include(withSkill!, "`leaf` is on `PATH`");
+    assert.include(
+      withSkill!,
+      "/Users/dev/.claude/plugins/cache/leaf/leaf/abc/skills/leaf/SKILL.md",
+    );
+
+    const withoutSkill = t3OrchestrationSystemPrompt(true, false, true, { skillPath: null });
+    assert.isDefined(withoutSkill);
+    assert.include(withoutSkill!, "`leaf` is on `PATH`");
+    assert.notInclude(withoutSkill!, "SKILL.md");
+
+    const withoutLeaf = t3OrchestrationSystemPrompt(true, false, true);
+    assert.isDefined(withoutLeaf);
+    assert.notInclude(withoutLeaf!, "`leaf` is on `PATH`");
+
+    const baseState = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: true,
+    } as const;
+    const withLeafState = { ...baseState, leaf: { skillPath: "/opt/leaf/skills/leaf/SKILL.md" } };
+    const wrapped = t3AcpPromptWithInstructions({
+      prompt: "Plan the migration.",
+      state: withLeafState,
+      previousState: baseState,
+    });
+    assert.include(wrapped, "/opt/leaf/skills/leaf/SKILL.md");
+    assert.equal(stripT3PromptInstructions(wrapped), "Plan the migration.");
+    assert.equal(
+      t3AcpPromptWithInstructions({
+        prompt: "Next step.",
+        state: withLeafState,
+        previousState: withLeafState,
+      }),
+      "Next step.",
+    );
+    // Changing `leaf` while `hasT3Mcp` is false does not alter rendered instructions, so no resend.
+    const noMcp = { ...baseState, hasT3Mcp: false };
+    assert.equal(
+      t3AcpPromptWithInstructions({
+        prompt: "No MCP.",
+        state: { ...noMcp, leaf: { skillPath: "/opt/leaf/skills/leaf/SKILL.md" } },
+        previousState: noMcp,
+      }),
+      "No MCP.",
+    );
+  });
 });

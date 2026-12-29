@@ -2,20 +2,27 @@ import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerIns
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { vendorCliInstallDirectories } from "@t3tools/shared/vendorCliInstall";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 import { expandHomeVariable } from "./pathExpansion.ts";
 
 /**
- * Appends the vendor CLI install folders after PATH's own entries, so a CLI T3 Code just installed
- * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
- * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
+ * Extra CLI bin directories appended after PATH's own entries when spawning providers and
+ * integrated terminals (for example, a discovered Leaf installation outside the login PATH).
+ * Never shadows existing PATH entries and leaves PATH-less environment overlays untouched.
  */
-export const withVendorCliInstallPath = Effect.fnUntraced(function* (
+export const ExtraCliBinDirectories = Context.Reference<Effect.Effect<ReadonlyArray<string>>>(
+  "@t3tools/provider-core/server/ExtraCliBinDirectories",
+  { defaultValue: () => Effect.succeed([]) },
+);
+
+function appendPathDirectories(
   env: NodeJS.ProcessEnv,
-  installEnv: NodeJS.ProcessEnv = env,
-) {
-  const platform = yield* HostProcess.Platform;
+  directories: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  if (directories.length === 0) return env;
   const windows = platform === "win32";
   const key = windows
     ? Object.keys(env).findLast((name) => name.toUpperCase() === "PATH")
@@ -30,13 +37,46 @@ export const withVendorCliInstallPath = Effect.fnUntraced(function* (
     return windows ? trimmed.toLowerCase() : trimmed;
   };
   const present = new Set(current.split(delimiter).map(normalize));
-  const missing = vendorCliInstallDirectories({
-    platform,
-    home: yield* HostProcess.HomeDirectory,
-    env: installEnv,
-  }).filter((directory) => !present.has(normalize(directory)));
+  const missing: Array<string> = [];
+  for (const directory of directories) {
+    const normalized = normalize(directory);
+    if (normalized.length === 0 || present.has(normalized)) continue;
+    present.add(normalized);
+    missing.push(directory);
+  }
   if (missing.length === 0) return env;
   return { ...env, [key]: [current, ...missing].join(delimiter) };
+}
+
+/**
+ * Appends the vendor CLI install folders after PATH's own entries, so a CLI T3 Code just installed
+ * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
+ * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
+ */
+export const withVendorCliInstallPath = Effect.fnUntraced(function* (
+  env: NodeJS.ProcessEnv,
+  installEnv: NodeJS.ProcessEnv = env,
+) {
+  const platform = yield* HostProcess.Platform;
+  return appendPathDirectories(
+    env,
+    vendorCliInstallDirectories({
+      platform,
+      home: yield* HostProcess.HomeDirectory,
+      env: installEnv,
+    }),
+    platform,
+  );
+});
+
+/**
+ * Appends `ExtraCliBinDirectories` after PATH's own entries without shadowing user entries or
+ * modifying PATH-less env overlays.
+ */
+export const withExtraCliBinPath = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
+  const extraDirectories = yield* yield* ExtraCliBinDirectories;
+  if (extraDirectories.length === 0) return env;
+  return appendPathDirectories(env, extraDirectories, yield* HostProcess.Platform);
 });
 
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (
@@ -46,7 +86,7 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
   const hostEnv = stripAppImageRuntimeEnv(baseEnv);
   if (!environment || environment.length === 0) {
-    return hostEnv;
+    return yield* withExtraCliBinPath(hostEnv);
   }
 
   const home = yield* HostProcess.HomeDirectory;
@@ -67,5 +107,5 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     if (typeof variable.value !== "string") delete next[name];
     else next[name] = expandHomeVariable(name, variable.value, home);
   }
-  return next;
+  return yield* withExtraCliBinPath(next);
 });

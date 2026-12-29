@@ -27,6 +27,7 @@ import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import * as LeafInstallation from "../preview/LeafInstallation.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -351,12 +352,31 @@ export const make = Effect.gen(function* () {
   // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
-  const readRuntimeFields = Effect.all({
-    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
-    alwaysOn: readAlwaysOn(secrets),
-  });
+  const leafInstallation = yield* Effect.serviceOption(LeafInstallation.LeafInstallation);
+  let lastLeafAvailable = false;
+  const readRuntimeFields = Effect.all(
+    {
+      agentActivityPublishing: readAgentActivityPublishingActive(secrets),
+      alwaysOn: readAlwaysOn(secrets),
+      leafAvailable: Option.isSome(leafInstallation)
+        ? leafInstallation.value.resolve.pipe(
+            Effect.map((info) => {
+              lastLeafAvailable = info !== null;
+              return lastLeafAvailable;
+            }),
+            Effect.timeoutOption("500 millis"),
+            Effect.map(Option.getOrElse(() => lastLeafAvailable)),
+          )
+        : Effect.succeed(false),
+    },
+    { concurrency: "unbounded" },
+  );
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
-  let lastRuntimeFields: RuntimeFields = { agentActivityPublishing: false, alwaysOn: undefined };
+  let lastRuntimeFields: RuntimeFields = {
+    agentActivityPublishing: false,
+    alwaysOn: undefined,
+    leafAvailable: false,
+  };
   let pendingRead: Deferred.Deferred<RuntimeFields> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
@@ -399,10 +419,13 @@ export const make = Effect.gen(function* () {
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
-          concurrency: "unbounded",
-        });
+      const [
+        { label: machineLabel, machine },
+        { agentActivityPublishing, alwaysOn, leafAvailable },
+        name,
+      ] = yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
+        concurrency: "unbounded",
+      });
       return {
         ...baseDescriptor,
         label: name || machineLabel,
@@ -412,7 +435,11 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          ...(leafAvailable ? { leafAvailable: true } : {}),
+        },
       };
     }),
   });

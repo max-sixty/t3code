@@ -266,6 +266,8 @@ import {
   mediaVideoThumbnailKey,
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
+import { shouldOfferPromoteMessageToLeaf } from "@t3tools/client-runtime/state/leaf-pages";
+import { useEnvironmentLeafAvailable } from "../../state/leafPages";
 import { CopyTextButton } from "./CopyTextButton";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -558,6 +560,8 @@ export interface ThreadFeedProps {
   readonly canCiteInThread?: boolean;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => boolean;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
+  readonly onOpenPlanInLeaf?: ((title: string | null) => Promise<void>) | undefined;
+  readonly onOpenMessageInLeaf?: ((text: string) => Promise<void>) | undefined;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -693,6 +697,62 @@ function AssistantShareButton(props: {
         tintColor={props.iconColor}
         type="monochrome"
       />
+    </Pressable>
+  );
+}
+
+function AssistantOpenInLeafButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly text: string;
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+  readonly onOpenInLeaf?: ((text: string) => Promise<void>) | undefined;
+}) {
+  const gt = useGT();
+  const leafAvailable = useEnvironmentLeafAvailable(props.environmentId);
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  if (!leafAvailable || !props.onOpenInLeaf || !shouldOfferPromoteMessageToLeaf(props.text)) {
+    return null;
+  }
+
+  const handlePress = () => {
+    const handler = props.onOpenInLeaf;
+    if (!handler || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    void Haptics.selectionAsync();
+    const errorTitle = gt`Could not open in Leaf`;
+    const fallbackError = gt`Try again.`;
+    void handler(props.text).then(
+      () => {
+        inFlight.current = false;
+        setBusy(false);
+      },
+      (error: unknown) => {
+        inFlight.current = false;
+        setBusy(false);
+        Dialog.alert(errorTitle, error instanceof Error ? error.message : fallbackError);
+      },
+    );
+  };
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Open in Leaf`}
+      disabled={busy}
+      onPress={handlePress}
+      className="h-7 w-7 items-center justify-center"
+      style={
+        Platform.OS === "android"
+          ? { width: props.buttonSize, height: props.buttonSize }
+          : undefined
+      }
+    >
+      <SymbolView name="leaf" size={props.iconSize} tintColor={props.iconColor} type="monochrome" />
     </Pressable>
   );
 }
@@ -2224,6 +2284,7 @@ type AssistantMessageRowProps = {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  readonly onOpenMessageInLeaf?: ((text: string) => Promise<void>) | undefined;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
   readonly onCancelPendingWorkRowCopy: () => void;
@@ -2315,6 +2376,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               sourceTitle={props.threadTitle}
             />
           ) : null}
+          <AssistantOpenInLeafButton
+            environmentId={props.environmentId}
+            text={renderedText}
+            iconColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+            onOpenInLeaf={props.onOpenMessageInLeaf}
+          />
           <ReadAloudButton
             id={readAloudId}
             text={renderedText}
@@ -2352,6 +2421,8 @@ function renderFeedEntry(
     | "detailRef"
     | "environmentId"
     | "onOpenAgents"
+    | "onOpenPlanInLeaf"
+    | "onOpenMessageInLeaf"
     | "onUseArtifactTemplate"
     | "canCiteInThread"
     | "onCiteAssistantText"
@@ -3206,6 +3277,7 @@ function renderFeedEntry(
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
+        onOpenMessageInLeaf={props.onOpenMessageInLeaf}
         failedRun={entry.failedRun}
         markdownContentWidth={props.markdownContentWidth}
         markdownStyles={styles}
@@ -3255,6 +3327,7 @@ function renderFeedEntry(
       renderImage={props.renderViewedImage}
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
+      onOpenPlanInLeaf={props.onOpenPlanInLeaf}
     />
   );
 }
@@ -5489,6 +5562,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
             onOpenAgents: props.onOpenAgents,
+            onOpenPlanInLeaf: props.onOpenPlanInLeaf,
+            onOpenMessageInLeaf: props.onOpenMessageInLeaf,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             canCiteInThread: props.canCiteInThread === true,
             onCiteAssistantText: props.onCiteAssistantText,
